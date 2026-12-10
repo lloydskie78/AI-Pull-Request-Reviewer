@@ -4,3 +4,10 @@ __pycache__/
 .env
 .pytest_cache/
 .remember/
+
+# eval harness: mined candidates and run output are regenerable, so keep them out of the repo
+evals/candidates.json
+.claude/hillclimb/**/traces/
+.claude/hillclimb/**/report.html
+.claude/hillclimb/**/trajectory/
+.claude/hillclimb/reviewer_selftest_*/

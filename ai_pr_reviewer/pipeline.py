@@ -51,6 +51,37 @@ def filter_findings(
     return kept[: cfg.max_findings]
 
 
+def build_file_prompt(
+    *,
+    pr_title: str,
+    pr_body: str,
+    path: str,
+    status: str,
+    patch: str,
+    content: str | None,
+    max_file_chars: int = 100_000,
+) -> str:
+    """The exact user prompt for one changed file. The eval uses this too, so it can't drift from production."""
+    if content is not None and len(content) > max_file_chars:
+        content = None  # fall back to the diff alone
+    return build_user_prompt(
+        pr_title=pr_title,
+        pr_body=pr_body,
+        path=path,
+        status=status,
+        patch=patch,
+        numbered_content=number_lines(content) if content is not None else None,
+    )
+
+
+def review_file(reviewer: ClaudeReviewer, **file_args):
+    """Review one changed file. Needs no GitHub access.
+
+    Raises ReviewSkipped if the model declines or returns nothing usable.
+    """
+    return reviewer.review(build_file_prompt(**file_args))
+
+
 def run(cfg: Config, github: GitHub | None = None, reviewer: ClaudeReviewer | None = None) -> str:
     github = github or GitHub(cfg.github_token, cfg.repo)
     reviewer = reviewer or ClaudeReviewer(cfg.model, cfg.effort)
@@ -62,18 +93,17 @@ def run(cfg: Config, github: GitHub | None = None, reviewer: ClaudeReviewer | No
 
     def review_one(f: ChangedFile) -> tuple[str, list[LocatedFinding] | None, str | None]:
         content = github.get_file_content(f.filename, pr.head_sha)
-        if content is not None and len(content) > cfg.max_file_chars:
-            content = None  # fall back to the diff alone
-        prompt = build_user_prompt(
-            pr_title=pr.title,
-            pr_body=pr.body,
-            path=f.filename,
-            status=f.status,
-            patch=f.patch,
-            numbered_content=number_lines(content) if content is not None else None,
-        )
         try:
-            found = reviewer.review(prompt)
+            found = review_file(
+                reviewer,
+                pr_title=pr.title,
+                pr_body=pr.body,
+                path=f.filename,
+                status=f.status,
+                patch=f.patch,
+                content=content,
+                max_file_chars=cfg.max_file_chars,
+            )
         except ReviewSkipped as exc:
             return f.filename, None, str(exc)
         return f.filename, [LocatedFinding(path=f.filename, finding=x) for x in found], None

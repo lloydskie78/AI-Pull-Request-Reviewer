@@ -1,0 +1,57 @@
+# Human-screened picks from candidates.json. One id per line, then the category (bug | security).
+# Screened for: a real logic or security defect that a reviewer could spot from the file, not a typo, docs, typing,
+# lint or backport change, and not something that needs outside domain knowledge.
+
+# --- logic bugs (21) ---
+loguru-22bccb7 bug
+loguru-38eea31 bug
+rich-60b064a bug
+yarl-5399182 bug
+# bottle-5740f17 bug  (file over 100k chars: dropped)
+peewee-ec789e8 bug
+cookiecutter-e3dd818 bug
+cookiecutter-40068d9 bug
+httpx-e63b659 bug
+starlette-1a2f972 bug
+faker-d19c40c bug
+# more-itertools-71e070b bug  (file over 100k chars: dropped)
+more-itertools-b0aa91e bug
+# more-itertools-f51a53b bug  (file over 100k chars: dropped)
+flask-de8429f bug
+jinja-2eb4542 bug
+werkzeug-0ac9f12 bug
+black-8f4a058 bug
+requests-1604e20 bug
+pluggy-40f3ab1 bug
+attrs-af9c510 bug
+
+# --- security (9) ---
+aiohttp-e11d283 security
+django-1eb6104 security
+django-454f44f security
+# django-3a88a55 security  (file over 100k chars: dropped)
+starlette-3214cd0 security
+jinja-56a7246 security
+# tornado-ab4953f security  (file over 100k chars: dropped)
+tornado-b750522 security
+pydantic-2873793 security
+pip-edd7d0e security
+
+# --- promoted from the reserve to replace the five dropped above ---
+cachetools-ffe21c4 bug
+tornado-0da761e bug
+urllib3-9f1b31d bug
+werkzeug-ea77c35 bug
+
+# --- reserve: promote one of these if a pick above fails to build or is thrown out at sign-off ---
+# fastapi-fab6eea bug
+# jinja-e45bc74 bug
+# cookiecutter-3f87b49 bug
+# requests-4791422 bug
+# loguru-8919ddb bug
+# marshmallow-252090c bug
+# starlette-bc83349 bug
+# itsdangerous-37f0997 bug
+# pluggy-e108fa4 bug
+# pydantic-35b8d94 bug
+# tabulate-bb1bf9f bug

@@ -1,0 +1,59 @@
+{
+  "reps": 2,
+  "goal": {
+    "target": "correct",
+    "direction": "higher",
+    "hold": [
+      "false_alarm",
+      "cost_usd"
+    ]
+  },
+  "harness_paths": [
+    "evals/run_eval.py",
+    "evals/grade.py",
+    "evals/cases.jsonl"
+  ],
+  "metrics": [
+    {
+      "id": "correct",
+      "kind": "binary",
+      "label": "Correct"
+    },
+    {
+      "id": "hit",
+      "kind": "binary",
+      "label": "Bug found"
+    },
+    {
+      "id": "false_alarm",
+      "kind": "binary",
+      "label": "False alarm",
+      "better": "lower"
+    },
+    {
+      "id": "extra",
+      "kind": "float",
+      "label": "Extra findings",
+      "scale": 10,
+      "better": "lower"
+    },
+    {
+      "id": "refused",
+      "kind": "binary",
+      "label": "Refused",
+      "better": "lower"
+    }
+  ],
+  "perf_fields": [
+    {
+      "id": "cost_usd",
+      "label": "Cost",
+      "unit": "$"
+    },
+    {
+      "id": "latency_s",
+      "label": "Latency",
+      "unit": "s"
+    }
+  ]
+}
