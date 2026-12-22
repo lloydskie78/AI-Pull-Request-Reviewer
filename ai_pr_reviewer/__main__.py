@@ -5,6 +5,7 @@ from .pipeline import run
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # piped output on Windows is cp1252, which can't print the review's emoji
     try:
         cfg = load_config()
     except ConfigError as exc:

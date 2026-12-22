@@ -1,7 +1,10 @@
+import io
+import sys
 from types import SimpleNamespace
 
 import requests
 
+from ai_pr_reviewer import __main__ as cli
 from ai_pr_reviewer.config import Config
 from ai_pr_reviewer.github_client import ChangedFile, GitHub, PullRequest
 from ai_pr_reviewer.pipeline import filter_findings, run, select_files
@@ -166,6 +169,16 @@ def test_a_push_is_reviewed_and_commented_on_its_last_commit():
     method, path, payload = sent[-1]
     assert (method, path) == ("POST", f"/commits/{'f' * 40}/comments") and "`a.py:2`" in payload["body"]
     assert not any("/pulls" in path or "/issues" in path for _, path, _ in sent)
+
+
+def test_cli_output_survives_a_cp1252_pipe(monkeypatch):
+    pipe = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")  # what Windows gives a redirected stdout
+    monkeypatch.setattr(sys, "stdout", pipe)
+    monkeypatch.setattr(cli, "load_config", lambda: None)
+    monkeypatch.setattr(cli, "run", lambda cfg: print("🤖"))
+    assert cli.main() == 0
+    pipe.flush()
+    assert pipe.buffer.getvalue().decode("utf-8").strip() == "🤖"
 
 
 def test_run_dry_run_does_not_post(capsys):
