@@ -1,16 +1,18 @@
-"""Glue: fetch the PR, review each file, filter the findings, post one comment."""
+"""Glue: fetch the PR, review each file, filter the findings, post a summary and inline comments."""
 
 from __future__ import annotations
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+import requests
+
 from .config import Config
 from .diff import is_ignored, new_side_lines, number_lines
 from .github_client import ChangedFile, GitHub, PullRequest
 from .prompts import build_user_prompt
-from .render import render_comment
 from .providers import make_reviewer
+from .render import render_comment, render_inline
 from .reviewer import Reviewer, ReviewSkipped
 from .schema import CONFIDENCE_ORDER, SEVERITY_ORDER, LocatedFinding
 
@@ -119,8 +121,9 @@ def run(cfg: Config, github: GitHub | None = None, reviewer: Reviewer | None = N
                 reviewed.append(path)
                 all_findings.extend(found)
 
+    shown = filter_findings(all_findings, valid_lines, cfg)
     comment = render_comment(
-        filter_findings(all_findings, valid_lines, cfg),
+        shown,
         reviewed=reviewed,
         skipped=skipped,
         head_sha=pr.head_sha,
@@ -131,5 +134,10 @@ def run(cfg: Config, github: GitHub | None = None, reviewer: Reviewer | None = N
         print(comment)
     else:
         github.upsert_comment(cfg.pr_number, comment)
+        try:
+            inline = [(f.path, f.finding.line, render_inline(f.finding)) for f in shown]
+            github.post_inline_comments(cfg.pr_number, pr.head_sha, inline)
+        except requests.HTTPError as exc:  # e.g. the branch moved mid-run; the summary above already has everything
+            print(f"warning: inline comments not posted: {exc}", file=sys.stderr)
         print(f"Posted review on {cfg.repo}#{cfg.pr_number}", file=sys.stderr)
     return comment

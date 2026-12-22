@@ -101,3 +101,21 @@ class GitHub:
                 self._request("PATCH", f"/issues/comments/{comment['id']}", json={"body": body})
                 return
         self._request("POST", f"/issues/{number}/comments", json={"body": body})
+
+    def post_inline_comments(self, number: int, head_sha: str, comments: list[tuple[str, int, str]]) -> None:
+        """Post (path, line, body) comments as one review, skipping lines we commented on in an earlier push."""
+        # ponytail: matches on path + line only, so a different problem found later on the same line shows up in the
+        # summary comment alone. Key on a finding fingerprint if that matters.
+        seen = {
+            (c["path"], c.get("line"))  # line is null once the code under a comment changes, so it can be re-posted
+            for c in self._paginate(f"/pulls/{number}/comments")
+            if COMMENT_MARKER in (c.get("body") or "")
+        }
+        new = [
+            {"path": path, "line": line, "side": "RIGHT", "body": f"{COMMENT_MARKER}\n{body}"}
+            for path, line, body in comments
+            if (path, line) not in seen
+        ]
+        if new:
+            review = {"commit_id": head_sha, "event": "COMMENT", "body": f"AI review: {len(new)} inline comment(s).", "comments": new}
+            self._request("POST", f"/pulls/{number}/reviews", json=review)

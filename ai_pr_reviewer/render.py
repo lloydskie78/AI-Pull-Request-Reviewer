@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 from .github_client import COMMENT_MARKER
-from .schema import SEVERITY_ORDER, LocatedFinding
+from .schema import SEVERITY_ORDER, Finding, LocatedFinding
 
 SEVERITY_ICON = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🔵"}
 CATEGORY_LABEL = {"bug": "Bug", "security": "Security", "quality": "Quality"}
+
+
+def render_inline(f: Finding) -> str:
+    """One finding as a comment on its diff line. No ```suggestion block: model output stays something a person retypes."""
+    return (
+        f"**{SEVERITY_ICON[f.severity]} {f.title}** ({CATEGORY_LABEL[f.category]} · {f.severity} · confidence {f.confidence})\n\n"
+        f"{f.explanation.strip()}\n\n**Suggested fix:** {f.suggested_fix.strip()}"
+    )
 
 
 def render_comment(

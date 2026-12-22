@@ -1,7 +1,8 @@
 # AI Pull Request Reviewer
 
-A GitHub Action that reviews each pull request with an LLM and posts one comment listing likely bugs,
-security problems and quality issues. Re-pushing to the PR edits that comment instead of adding new ones.
+A GitHub Action that reviews each pull request with an LLM and posts a summary comment listing likely bugs,
+security problems and quality issues, plus an inline comment on each affected line. Re-pushing to the PR edits the
+summary, and adds inline comments only on lines that don't have one yet.
 It uses Claude by default and also works with OpenAI (including Codex), Gemini, OpenRouter, Groq, Mistral,
 DeepSeek, xAI, Together, local Ollama, or any OpenAI-compatible server. See "Choose a model".
 
@@ -11,7 +12,8 @@ DeepSeek, xAI, Together, local Ollama, or any OpenAI-compatible server. See "Cho
 2. Skip lockfiles, minified/binary files, and anything too large (see `config.py`).
 3. Send each remaining file to the model (diff + full file with line numbers) and get back structured findings.
 4. Drop findings below the confidence floor or pointing at lines outside the diff, sort by severity, cap the count.
-5. Post (or update) a single summary comment.
+5. Post (or update) one summary comment, and add inline comments on the changed lines. `--dry-run` prints the
+   summary only.
 
 ## Set up
 
@@ -97,7 +99,6 @@ The first model-calling run needs a one-time `--approve-harness` from you.
 
 Planned:
 
-- Inline line comments
 - Static scanners (Semgrep, gitleaks)
 - A verification pass over findings
 - A GitHub App

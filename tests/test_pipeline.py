@@ -1,5 +1,9 @@
+from types import SimpleNamespace
+
+import requests
+
 from ai_pr_reviewer.config import Config
-from ai_pr_reviewer.github_client import ChangedFile, PullRequest
+from ai_pr_reviewer.github_client import ChangedFile, GitHub, PullRequest
 from ai_pr_reviewer.pipeline import filter_findings, run, select_files
 from ai_pr_reviewer.reviewer import ReviewSkipped
 from ai_pr_reviewer.schema import Finding, LocatedFinding
@@ -87,6 +91,9 @@ class FakeGitHub:
     def upsert_comment(self, number, body):
         self.posted = body
 
+    def post_inline_comments(self, number, head_sha, comments):
+        self.inline = comments
+
 
 class FakeReviewer:
     def review(self, prompt):
@@ -102,6 +109,43 @@ def test_run_posts_one_comment_and_reports_skipped_files():
     assert "<!-- ai-pr-reviewer -->" in body
     assert "`a.py:2`" in body
     assert "`b.py`: model refused" in body
+    assert [(path, line) for path, line, _ in gh.inline] == [("a.py", 2)]
+
+
+def test_inline_comments_skip_lines_commented_on_in_an_earlier_push():
+    ours, sent = "<!-- ai-pr-reviewer -->\nold", []
+    existing = [
+        {"path": "a.py", "line": 2, "body": ours},
+        {"path": "a.py", "line": None, "body": ours},  # outdated: the code under it changed
+        {"path": "a.py", "line": 3, "body": "a human's comment"},
+    ]
+
+    class Session:
+        headers = {}
+
+        def request(self, method, url, timeout, **kwargs):
+            sent.append((method, kwargs.get("json")))
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: existing)
+
+    gh = GitHub("t", "o/r", session=Session())
+    gh.post_inline_comments(1, "abc", [("a.py", 2, "dup"), ("a.py", 3, "new")])
+    review = sent[-1][1]
+    assert review["commit_id"] == "abc" and review["event"] == "COMMENT"
+    assert [(c["line"], c["side"]) for c in review["comments"]] == [(3, "RIGHT")]
+
+    sent.clear()
+    gh.post_inline_comments(1, "abc", [("a.py", 2, "dup")])
+    assert [method for method, _ in sent] == ["GET"]  # nothing new, so no empty review
+
+
+def test_rejected_inline_comments_do_not_fail_the_run(capsys):
+    class Rejecting(FakeGitHub):
+        def post_inline_comments(self, *args):
+            raise requests.HTTPError("422 line must be part of the diff")
+
+    gh = Rejecting()
+    run(cfg(), github=gh, reviewer=FakeReviewer())
+    assert gh.posted is not None and "inline comments not posted" in capsys.readouterr().err
 
 
 def test_run_dry_run_does_not_post(capsys):
