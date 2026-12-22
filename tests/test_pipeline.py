@@ -148,6 +148,26 @@ def test_rejected_inline_comments_do_not_fail_the_run(capsys):
     assert gh.posted is not None and "inline comments not posted" in capsys.readouterr().err
 
 
+def test_a_push_is_reviewed_and_commented_on_its_last_commit():
+    sent = []
+    compare = {
+        "commits": [{"sha": "f" * 40, "commit": {"message": "Fix thing\n\ndetails"}}],
+        "files": [{"filename": "a.py", "status": "modified", "patch": PATCH}],
+    }
+
+    class Session:
+        headers = {}
+
+        def request(self, method, url, timeout, **kwargs):
+            sent.append((method, url.split("/repos/o/r")[1], kwargs.get("json")))
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: compare, content=b"a\nb\nc")
+
+    run(cfg(commit_range=("b" * 40, "f" * 40)), github=GitHub("t", "o/r", session=Session()), reviewer=FakeReviewer())
+    method, path, payload = sent[-1]
+    assert (method, path) == ("POST", f"/commits/{'f' * 40}/comments") and "`a.py:2`" in payload["body"]
+    assert not any("/pulls" in path or "/issues" in path for _, path, _ in sent)
+
+
 def test_run_dry_run_does_not_post(capsys):
     gh = FakeGitHub()
     run(cfg(dry_run=True), github=gh, reviewer=FakeReviewer())

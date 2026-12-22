@@ -55,18 +55,31 @@ class Config:
     concurrency: int = 4
     ignore: tuple[str, ...] = DEFAULT_IGNORE
     dry_run: bool = False
+    commit_range: tuple[str, str] | None = None  # (base, head): review pushed commits instead of a pull request
 
 
 class ConfigError(ValueError):
     pass
 
 
-def _pr_number_from_event(event_path: str | None) -> int | None:
+def _read_event(event_path: str | None) -> dict:
     """GitHub Actions writes the triggering event to GITHUB_EVENT_PATH."""
     if not event_path or not os.path.exists(event_path):
-        return None
+        return {}
     with open(event_path, encoding="utf-8") as fh:
-        event = json.load(fh)
+        return json.load(fh)
+
+
+def _range_from_push(event_path: str | None) -> tuple[str, str] | None:
+    event = _read_event(event_path)
+    before, after = event.get("before") or "", event.get("after") or ""
+    if not before.strip("0") or not after.strip("0"):  # all zeros: branch just created or deleted
+        return None
+    return before, after
+
+
+def _pr_number_from_event(event_path: str | None) -> int | None:
+    event = _read_event(event_path)
     pr = event.get("pull_request") or {}
     number = pr.get("number") or event.get("number")
     return int(number) if number else None
@@ -83,6 +96,7 @@ def load_config(argv: list[str] | None = None, env: dict[str, str] | None = None
     )
     parser.add_argument("--repo", help="owner/name (default: $GITHUB_REPOSITORY)")
     parser.add_argument("--pr", type=int, help="pull request number (default: from the Actions event)")
+    parser.add_argument("--range", help="review commits BASE..HEAD instead of a pull request (a push sets this itself)")
     parser.add_argument("--provider", help=f"LLM provider: {', '.join(PROVIDERS)} (default: anthropic; 'codex' = openai)")
     parser.add_argument("--model", help="model id (default for anthropic: claude-opus-5-5; other providers need one)")
     parser.add_argument("--base-url", help="API address, for custom/self-hosted servers")
@@ -99,12 +113,22 @@ def load_config(argv: list[str] | None = None, env: dict[str, str] | None = None
         raise SystemExit(0)
 
     repo = args.repo or env.get("GITHUB_REPOSITORY")
-    pr_number = args.pr or env.get("PR_NUMBER") or _pr_number_from_event(env.get("GITHUB_EVENT_PATH"))
+    commit_range = None
+    if args.range:
+        base, _, head = args.range.partition("..")
+        head = head.lstrip(".")
+        if not base or not head:
+            raise ConfigError("--range must look like BASE..HEAD")
+        commit_range = (base, head)
+    elif not args.pr and env.get("GITHUB_EVENT_NAME") == "push":
+        commit_range = _range_from_push(env.get("GITHUB_EVENT_PATH"))
+    pr_number = 0 if commit_range else (args.pr or env.get("PR_NUMBER") or _pr_number_from_event(env.get("GITHUB_EVENT_PATH")))
     token = env.get("GITHUB_TOKEN")
 
+    target = commit_range or pr_number
     missing = [
         name
-        for name, value in (("repo", repo), ("pull request number", pr_number), ("GITHUB_TOKEN", token))
+        for name, value in (("repo", repo), ("pull request number or commit range", target), ("GITHUB_TOKEN", token))
         if not value
     ]
     if missing:
@@ -140,4 +164,5 @@ def load_config(argv: list[str] | None = None, env: dict[str, str] | None = None
         min_confidence=min_confidence,
         ignore=DEFAULT_IGNORE + extra_ignore,
         dry_run=args.dry_run,
+        commit_range=commit_range,
     )

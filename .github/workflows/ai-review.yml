@@ -1,29 +1,32 @@
 name: AI PR review
 
 on:
+  push:
+    branches: [master, main] # reviews what was pushed and comments on the last commit
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
-# Least privilege: read the code, write one comment.
+# Least privilege: read the code (which also allows commit comments), write PR comments.
 permissions:
   contents: read
   pull-requests: write
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  group: ai-review-${{ github.event.pull_request.number || github.sha }} # a newer push never cancels an older one
   cancel-in-progress: true
 
 jobs:
   review:
     # Fork PRs get no secrets, so skip them rather than fail. Do NOT switch this to
     # `pull_request_target` and check out the PR's code: that would expose the secrets to it.
-    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # Run the reviewer from the BASE branch: the default checkout is the PR's merge commit, which would let a PR
       # change the code that holds the API key. The PR itself is only read through the API.
       # (A same-repo PR can still edit this workflow file, so anyone with write access can reach the secrets.)
+      # On a push there is no base sha, so this checks out the pushed commit.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}

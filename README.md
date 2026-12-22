@@ -3,6 +3,9 @@
 A GitHub Action that reviews each pull request with an LLM and posts a summary comment listing likely bugs,
 security problems and quality issues, plus an inline comment on each affected line. Re-pushing to the PR edits the
 summary, and adds inline comments only on lines that don't have one yet.
+
+It also reviews direct pushes to `master` or `main`, posting the summary as a comment on the last commit (no inline
+comments there). That review arrives after the code is in: it warns, it can't block. Every push is a paid model call.
 It uses Claude by default and also works with OpenAI (including Codex), Gemini, OpenRouter, Groq, Mistral,
 DeepSeek, xAI, Together, local Ollama, or any OpenAI-compatible server. See "Choose a model".
 
@@ -20,8 +23,9 @@ DeepSeek, xAI, Together, local Ollama, or any OpenAI-compatible server. See "Cho
 1. Copy `ai_pr_reviewer/`, `requirements.txt` and `.github/workflows/ai-review.yml` into the repo you want reviewed.
 2. Add a repository secret with your key (Settings > Secrets and variables > Actions > Secrets). For Claude that is
    `ANTHROPIC_API_KEY`; for the other providers see the next section.
-3. Merge those files into the base branch, then open a PR: the reviewer runs from the base branch, so the PR that
-   first adds it isn't reviewed (its job fails). `GITHUB_TOKEN` is provided by Actions.
+3. Push those files to `master` or `main`; every push after the secret is set gets reviewed. To review a PR, open one:
+   the reviewer runs from the base branch, so the PR that first adds it isn't reviewed (its job fails).
+   `GITHUB_TOKEN` is provided by Actions.
 
 ## Choose a model
 
@@ -68,6 +72,7 @@ python -m venv .venv
 .venv\Scripts\pip install -r requirements-dev.txt
 $env:ANTHROPIC_API_KEY = "..."; $env:GITHUB_TOKEN = "..."     # or put them in .env
 .venv\Scripts\python -m ai_pr_reviewer --repo owner/name --pr 123 --dry-run
+.venv\Scripts\python -m ai_pr_reviewer --repo owner/name --range <base-sha>..<head-sha> --dry-run   # no PR needed
 .venv\Scripts\python -m ai_pr_reviewer --repo owner/name --pr 123 --dry-run --provider codex --model <model id>
 .venv\Scripts\python -m pytest
 ```

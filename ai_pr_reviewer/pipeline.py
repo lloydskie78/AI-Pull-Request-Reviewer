@@ -89,8 +89,11 @@ def run(cfg: Config, github: GitHub | None = None, reviewer: Reviewer | None = N
     github = github or GitHub(cfg.github_token, cfg.repo)
     reviewer = reviewer or make_reviewer(cfg.provider, cfg.model, cfg.effort, base_url=cfg.base_url)
 
-    pr: PullRequest = github.get_pull(cfg.pr_number)
-    to_review, skipped = select_files(github.list_files(cfg.pr_number), cfg)
+    if cfg.commit_range:
+        pr, files = github.get_compare(*cfg.commit_range)
+    else:
+        pr, files = github.get_pull(cfg.pr_number), github.list_files(cfg.pr_number)
+    to_review, skipped = select_files(files, cfg)
 
     valid_lines = {f.filename: new_side_lines(f.patch) for f in to_review}
 
@@ -132,6 +135,9 @@ def run(cfg: Config, github: GitHub | None = None, reviewer: Reviewer | None = N
 
     if cfg.dry_run:
         print(comment)
+    elif cfg.commit_range:
+        github.add_commit_comment(pr.head_sha, comment)
+        print(f"Posted review on {cfg.repo}@{pr.head_sha[:7]}", file=sys.stderr)
     else:
         github.upsert_comment(cfg.pr_number, comment)
         try:

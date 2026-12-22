@@ -27,6 +27,16 @@ class ChangedFile:
     deletions: int
 
 
+def _changed_file(f: dict) -> ChangedFile:
+    return ChangedFile(
+        filename=f["filename"],
+        status=f["status"],
+        patch=f.get("patch"),
+        additions=f.get("additions", 0),
+        deletions=f.get("deletions", 0),
+    )
+
+
 class GitHub:
     def __init__(self, token: str, repo: str, session: requests.Session | None = None):
         self.repo = repo
@@ -67,16 +77,24 @@ class GitHub:
         )
 
     def list_files(self, number: int) -> list[ChangedFile]:
-        return [
-            ChangedFile(
-                filename=f["filename"],
-                status=f["status"],
-                patch=f.get("patch"),
-                additions=f.get("additions", 0),
-                deletions=f.get("deletions", 0),
-            )
-            for f in self._paginate(f"/pulls/{number}/files")
-        ]
+        return [_changed_file(f) for f in self._paginate(f"/pulls/{number}/files")]
+
+    def get_compare(self, base: str, head: str) -> tuple[PullRequest, list[ChangedFile]]:
+        """Pushed commits, shaped like a pull request so the same pipeline reviews them. GitHub caps this at 300 files."""
+        data = self._request("GET", f"/compare/{base}...{head}").json()
+        commits = data.get("commits") or []
+        messages = [c["commit"]["message"] for c in commits]
+        pushed = PullRequest(
+            number=0,
+            title=messages[-1].split("\n")[0] if messages else "",
+            body="\n\n".join(messages),
+            head_sha=commits[-1]["sha"] if commits else head,
+        )
+        return pushed, [_changed_file(f) for f in data.get("files") or []]
+
+    def add_commit_comment(self, sha: str, body: str) -> None:
+        # Always a new comment: editing one needs `contents: write`, creating one only `contents: read`.
+        self._request("POST", f"/commits/{sha}/comments", json={"body": body})
 
     def get_file_content(self, path: str, ref: str) -> str | None:
         """The file as it is at the PR's head commit, or None if it can't be read as text."""
