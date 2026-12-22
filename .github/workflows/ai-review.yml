@@ -21,8 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # Checks out THIS repo (the reviewer). It reads the PR through the API and never runs PR code.
+      # Run the reviewer from the BASE branch: the default checkout is the PR's merge commit, which would let a PR
+      # change the code that holds the API key. The PR itself is only read through the API.
+      # (A same-repo PR can still edit this workflow file, so anyone with write access can reach the secrets.)
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,5 +34,17 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m ai_pr_reviewer
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pick the model under Settings > Secrets and variables > Actions > Variables (all optional;
+          # empty means the default, Anthropic's claude-opus-5-5):
+          #   REVIEW_PROVIDER  anthropic | openai (also "codex") | gemini | openrouter | groq | mistral | deepseek | xai | together | ollama | custom
+          #   REVIEW_MODEL     required for every provider except anthropic
+          #   REVIEW_BASE_URL  only for "custom" or self-hosted servers
+          REVIEW_PROVIDER: ${{ vars.REVIEW_PROVIDER }}
+          REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
+          REVIEW_BASE_URL: ${{ vars.REVIEW_BASE_URL }}
+          # Keys go under the Secrets tab. Only the key for the provider you chose is needed; REVIEW_API_KEY works
+          # for any provider, so a secret for a service not listed here needs no workflow edit.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}

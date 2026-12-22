@@ -10,7 +10,8 @@ from .diff import is_ignored, new_side_lines, number_lines
 from .github_client import ChangedFile, GitHub, PullRequest
 from .prompts import build_user_prompt
 from .render import render_comment
-from .reviewer import ClaudeReviewer, ReviewSkipped
+from .providers import make_reviewer
+from .reviewer import Reviewer, ReviewSkipped
 from .schema import CONFIDENCE_ORDER, SEVERITY_ORDER, LocatedFinding
 
 
@@ -74,7 +75,7 @@ def build_file_prompt(
     )
 
 
-def review_file(reviewer: ClaudeReviewer, **file_args):
+def review_file(reviewer: Reviewer, **file_args):
     """Review one changed file. Needs no GitHub access.
 
     Raises ReviewSkipped if the model declines or returns nothing usable.
@@ -82,9 +83,9 @@ def review_file(reviewer: ClaudeReviewer, **file_args):
     return reviewer.review(build_file_prompt(**file_args))
 
 
-def run(cfg: Config, github: GitHub | None = None, reviewer: ClaudeReviewer | None = None) -> str:
+def run(cfg: Config, github: GitHub | None = None, reviewer: Reviewer | None = None) -> str:
     github = github or GitHub(cfg.github_token, cfg.repo)
-    reviewer = reviewer or ClaudeReviewer(cfg.model, cfg.effort)
+    reviewer = reviewer or make_reviewer(cfg.provider, cfg.model, cfg.effort, base_url=cfg.base_url)
 
     pr: PullRequest = github.get_pull(cfg.pr_number)
     to_review, skipped = select_files(github.list_files(cfg.pr_number), cfg)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import sys
 import threading
@@ -30,16 +31,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import anthropic
+import requests
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ai_pr_reviewer.config import Config  # noqa: E402
 from ai_pr_reviewer.diff import new_side_lines  # noqa: E402
+from ai_pr_reviewer.http_reviewers import RETRY_STATUS, ProviderHTTPError  # noqa: E402
 from ai_pr_reviewer.pipeline import build_file_prompt  # noqa: E402
 from ai_pr_reviewer.prompts import SYSTEM_PROMPT  # noqa: E402
+from ai_pr_reviewer.providers import ProviderError, get_provider, load_dotenv, make_reviewer  # noqa: E402
 from ai_pr_reviewer.reviewer import (  # noqa: E402
-    ClaudeReviewer,
     ReviewRefused,
     ReviewResult,
     ReviewSkipped,
@@ -144,7 +147,17 @@ def call_with_ceiling(fn, seconds: float):
     return box["value"]
 
 
+def is_auth_error(exc: Exception) -> bool:
+    if isinstance(exc, ProviderHTTPError):
+        return exc.status_code in (401, 403)
+    return isinstance(exc, AUTH_ERRORS)
+
+
 def retryable(exc: Exception) -> bool:
+    if isinstance(exc, ProviderHTTPError):
+        return exc.status_code in RETRY_STATUS
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+        return True
     if isinstance(exc, (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APIConnectionError)):
         return True
     return isinstance(exc, anthropic.APIStatusError) and exc.status_code in (429, 500, 502, 503, 529)
@@ -178,7 +191,7 @@ class Run:
             pr_title=case["title"], pr_body="", path=case["path"], status="modified",
             patch=case["patch"], content=case["content"], max_file_chars=EVAL_CONFIG.max_file_chars,
         )
-        reviewer = FakeReviewer(self.args.reviewer, case) if self.args.reviewer != "claude" else self.reviewer
+        reviewer = FakeReviewer(self.args.reviewer, case) if self.args.reviewer != "llm" else self.reviewer
 
         attempts, result, outcome = 0, None, "ok"
         while True:
@@ -196,10 +209,11 @@ class Run:
                 return self.error(case, rep, "unparseable_output", str(exc), attempts, exc.result)
             except Ceiling as exc:
                 return self.error(case, rep, "timeout", str(exc), attempts)
-            except AUTH_ERRORS as exc:
-                self.abort.set()
-                return self.error(case, rep, "auth_error", f"{exc}. Run `ant auth login` or set ANTHROPIC_API_KEY.", attempts)
             except Exception as exc:  # noqa: BLE001
+                if is_auth_error(exc):
+                    self.abort.set()
+                    key_env = get_provider(getattr(self.args, "provider", None)).key_env
+                    return self.error(case, rep, "auth_error", f"{exc}. Check {key_env} (or run `ant auth login` for Anthropic).", attempts)
                 if retryable(exc) and attempts < MAX_ATTEMPTS:
                     time.sleep(random.uniform(0, min(60, 2 ** attempts)))  # full jitter
                     continue
@@ -207,7 +221,10 @@ class Run:
 
         if result is None:
             return self.error(case, rep, "harness_error", "call finished with no result", attempts)
-        if not result.model.startswith(self.args.model if self.args.reviewer == "claude" else "selftest"):
+        # Anthropic can substitute a fallback model, so the served model is checked there. Other providers return
+        # decorated ids (dated snapshots, "models/..." prefixes, routed models), so theirs is only recorded per row.
+        strict = self.args.reviewer != "llm" or get_provider(getattr(self.args, "provider", None)).kind == "anthropic"
+        if strict and not result.model.startswith(self.args.model if self.args.reviewer == "llm" else "selftest"):
             return self.error(case, rep, "served_model_mismatch", f"asked for {self.args.model}, served by {result.model}", attempts, result)
 
         if outcome == "truncated":
@@ -262,16 +279,42 @@ def main() -> int:
     ap.add_argument("--flow", default=".claude/hillclimb/reviewer")
     ap.add_argument("--variant", default="baseline", help="baseline, v1, v2, ... (other names are ignored by the report)")
     ap.add_argument("--cases", default="evals/cases.jsonl")
-    ap.add_argument("--model", default="claude-opus-5-5")
+    ap.add_argument("--provider", default=None, help="anthropic (default), openai/codex, gemini, openrouter, groq, ... see --list-providers")
+    ap.add_argument("--model", default=None, help="model id (default for anthropic: claude-opus-5-5; other providers need one)")
+    ap.add_argument("--base-url", default=None, help="API address, for custom or self-hosted servers")
+    ap.add_argument("--list-providers", action="store_true")
     ap.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--timeout-s", type=float, default=300, help="wall-clock ceiling per attempt; 0 = none")
     ap.add_argument("--pairs", type=int, help="only the first N buggy/clean pairs (a fixed, hash-ordered pilot subset)")
     ap.add_argument("--ids", help="comma-separated case or pair ids")
-    ap.add_argument("--reviewer", default="claude", choices=["claude", "oracle", "null", "spam"])
+    ap.add_argument("--reviewer", default="llm", choices=["llm", "claude", "oracle", "null", "spam"],
+                    help="llm = a real model (see --provider); oracle/null/spam are offline self-tests of the harness")
     ap.add_argument("--approve-harness", action="store_true", help="record the current harness files as reviewed (a human's call)")
     args = ap.parse_args()
+    if args.reviewer == "claude":  # the old spelling
+        args.reviewer = "llm"
+
+    load_dotenv()  # a local .env fills in keys that are not already set
+    if args.list_providers:
+        from ai_pr_reviewer.providers import describe
+
+        print(describe(dict(os.environ)))
+        return 0
+    if args.reviewer == "llm":
+        try:  # fail before any spend: unknown provider, no model, or no key
+            provider = get_provider(args.provider)
+            args.provider = provider.name
+            args.model = args.model or provider.default_model
+            if not args.model:
+                raise ProviderError(f"provider {provider.name!r} has no default model: pass --model.")
+            reviewer = make_reviewer(provider.name, args.model, args.effort, base_url=args.base_url, max_retries=0, timeout=args.timeout_s or 300.0)
+        except ProviderError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    else:
+        reviewer = None
 
     flow = (ROOT / args.flow).resolve()
     variant_dir = flow / args.variant
@@ -279,7 +322,7 @@ def main() -> int:
     state_path = flow / "_state.json"
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
 
-    if args.reviewer == "claude":
+    if args.reviewer == "llm":
         check_harness(flow, state, args.approve_harness)
 
     cases = select_cases([json.loads(line) for line in (ROOT / args.cases).read_text(encoding="utf-8").splitlines() if line.strip()], args)
@@ -292,12 +335,9 @@ def main() -> int:
         "target": "code",
     }), encoding="utf-8")
     print(f"{len(cases)} cases x {args.reps} reps; {len(todo)} to run ({len(done)} already done). Variant {args.variant}, "
-          f"reviewer {args.reviewer}, model {args.model if args.reviewer == 'claude' else 'n/a'}.", file=sys.stderr)
+          f"reviewer {args.reviewer}, {f'{args.provider}/{args.model}' if args.reviewer == 'llm' else 'no model (self-test)'}.", file=sys.stderr)
 
-    reviewer = None
-    if args.reviewer == "claude":
-        reviewer = ClaudeReviewer(args.model, args.effort, client=anthropic.Anthropic(max_retries=0))  # retries counted here
-    run = Run(args, flow, variant_dir, reviewer)
+    run = Run(args, flow, variant_dir, reviewer)  # reviewer was built above with max_retries=0: retries are counted here
 
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:

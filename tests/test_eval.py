@@ -98,7 +98,7 @@ def result(model="claude-opus-5-5", findings=()) -> ReviewResult:
 
 
 def run_one(tmp_path, behaviour, label="buggy"):
-    args = SimpleNamespace(reviewer="claude", model="claude-opus-5-5", timeout_s=0)
+    args = SimpleNamespace(reviewer="llm", provider="anthropic", model="claude-opus-5-5", timeout_s=0)
     (tmp_path / "v").mkdir(exist_ok=True)
     run = Run(args, tmp_path, tmp_path / "v", StubReviewer(behaviour))
     run.one(case(label), 0)

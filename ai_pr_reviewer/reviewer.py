@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from typing import Protocol
 
 import anthropic
 
@@ -24,6 +25,14 @@ class ReviewResult:
     latency_s: float
     raw: str = ""
     extra: dict = field(default_factory=dict)
+
+
+class Reviewer(Protocol):
+    """What the pipeline and the eval need from any provider: ClaudeReviewer, or the OpenAI-style ones."""
+
+    def review(self, user_prompt: str) -> list[Finding]: ...
+
+    def review_full(self, user_prompt: str) -> ReviewResult: ...
 
 
 class ReviewSkipped(Exception):

@@ -57,8 +57,23 @@ def fmt(mean: float, half: float) -> str:
     return f"{mean:.0%}" + ("" if math.isnan(half) else f" ±{half:.0%}")
 
 
+def price_for(model: str) -> tuple[float, float] | None:
+    """Exact match first, then the longest known id the model name starts with (dated snapshots like gpt-x-2026-01-01).
+
+    Models not in PRICES can be added in evals/prices.json as {"model-id": [input_$_per_million, output_$_per_million]}.
+    """
+    table = dict(PRICES)
+    extra = ROOT / "evals" / "prices.json"
+    if extra.exists():
+        table |= {k: tuple(v) for k, v in json.loads(extra.read_text(encoding="utf-8")).items() if not k.startswith("_")}
+    if model in table:
+        return table[model]
+    best = max((k for k in table if model.startswith(k)), key=len, default=None)
+    return table[best] if best else None
+
+
 def cost_usd(row: dict) -> float | None:
-    price = PRICES.get(row.get("model", ""))
+    price = price_for(row.get("model", ""))
     u = row.get("usage") or {}
     if not price or not u:
         return None
@@ -120,7 +135,8 @@ def summarize(flow: Path, variant: str) -> str:
         lines.append(f"Cost: ${total:.2f} total, ${statistics.fmean(costs):.3f}/case-rep (median ${statistics.median(costs):.3f}, max ${max(costs):.3f}); "
                      f"latency median {statistics.median(latencies):.1f}s, max {max(latencies):.1f}s. Models: {sorted({r['model'] for r in rows})}.")
     else:
-        lines.append(f"Cost: not measured (no price for models {sorted({r['model'] for r in rows})}). Latency median {statistics.median(latencies):.1f}s.")
+        lines.append(f"Cost: not measured (no price for models {sorted({r['model'] for r in rows})}; add them to evals/prices.json). "
+                     f"Latency median {statistics.median(latencies):.1f}s.")
     return "\n".join(lines)
 
 
